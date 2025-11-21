@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TalkPoint.com - Bate-Papo</title>
+    <style>
+        body { 
+            font-family: Arial, sans-serif; 
+            background: #f4f4f4; 
+            display: flex; 
+            justify-content: center; 
+            align-items: center; 
+            height: 100vh; 
+            margin: 0; 
+        }
+        .container { 
+            width: 90%; 
+            max-width: 600px; 
+            background: white; 
+            border-radius: 10px; 
+            padding: 20px; 
+            box-shadow: 0 0 10px rgba(0,0,0,0.1); 
+        }
+        h1 { text-align: center; color: #333; }
+        #login { display: block; }
+        #chat { display: none; }
+        #messages { 
+            height: 300px; 
+            overflow-y: auto; 
+            border: 1px solid #ddd; 
+            padding: 10px; 
+            margin-bottom: 10px; 
+            background: #fafafa; 
+        }
+        .message { 
+            margin-bottom: 10px; 
+            padding: 5px; 
+            border-radius: 5px; 
+        }
+        .message strong { color: #007bff; }
+        input, button { 
+            width: calc(100% - 10px);
+            padding: 10px; 
+            margin: 5px 0; 
+            border: 1px solid #ddd; 
+            border-radius: 5px; 
+        }
+        button { 
+            background: #007bff; 
+            color: white; 
+            cursor: pointer; 
+        }
+        button:hover { background: #0056b3; }
+
+        #errorMessage {
+            display:none;
+            color: white;
+            background: #e63946;
+            padding: 10px;
+            border-radius: 5px;
+            margin-bottom: 10px;
+            font-weight: bold;
+            text-align: center;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="container">
+        <h1>TalkPoint</h1>
+
+        <!-- LOGIN -->
+        <div id="login">
+            <h2>Login</h2>
+            <div id="errorMessage"></div>
+            <button id="loginGoogle">Google</button>
+            <button id="loginFacebook">Facebook</button>
+            <button id="loginApple">Apple</button>
+            <h3>Ou entre com e-mail:</h3>
+            <input type="email" id="email" placeholder="Seu e-mail">
+            <input type="password" id="password" placeholder="Sua senha">
+            <button id="loginEmail">Entrar</button>
+            <button id="register">Registrar</button>
+        </div>
+
+        <!-- CHAT -->
+        <div id="chat">
+            <div id="messages"></div>
+            <input type="text" id="messageInput" placeholder="Digite sua mensagem...">
+            <button id="sendButton">Enviar</button>
+            <button id="logout">Sair</button>
+            <button id="banButton">Banir usuário (mod)</button>
+        </div>
+    </div>
+
+    <script type="module">
+        // 🔥 FIREBASE CONFIG LIMPA – COLOQUE SUA KEY
+        const firebaseConfig = {
+            apiKey: "",
+            authDomain: "",
+            projectId: "",
+            storageBucket: "",
+            messagingSenderId: "",
+            appId: ""
+        };
+
+        // Firebase Imports
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-app.js";
+        import { 
+            getAuth, signInWithPopup, GoogleAuthProvider, 
+            FacebookAuthProvider, OAuthProvider, 
+            createUserWithEmailAndPassword, signInWithEmailAndPassword, 
+            signOut, onAuthStateChanged 
+        } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js";
+        import { 
+            getFirestore, collection, addDoc, onSnapshot, 
+            orderBy, query, doc, setDoc, getDoc, deleteDoc 
+        } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
+
+        // Firebase INIT
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        const messagesRef = collection(db, "messages");
+        const bannedRef = collection(db, "bannedUsers");
+
+        // Providers
+        const googleProvider = new GoogleAuthProvider();
+        const facebookProvider = new FacebookAuthProvider();
+        const appleProvider = new OAuthProvider("apple.com");
+
+        // Elements
+        const loginDiv = document.getElementById("login");
+        const chatDiv = document.getElementById("chat");
+        const messagesDiv = document.getElementById("messages");
+        const messageInput = document.getElementById("messageInput");
+        const errorBox = document.getElementById("errorMessage");
+        const loginGoogleButton = document.getElementById("loginGoogle");
+        const loginFacebookButton = document.getElementById("loginFacebook");
+        const loginAppleButton = document.getElementById("loginApple");
+        const loginEmailButton = document.getElementById("loginEmail");
+        const registerButton = document.getElementById("register");
+        const logoutButton = document.getElementById("logout");
+        const sendButton = document.getElementById("sendButton");
+        const banButton = document.getElementById("banButton");
+
+        let currentUser = null;
+        let isModerator = false;
+
+        // 🟦 AUTENTICAÇÃO
+        onAuthStateChanged(auth, (user) => {
+            if (user) {
+                currentUser = user;
+                loginDiv.style.display = "none";
+                chatDiv.style.display = "block";
+                loadMessages();
+                checkBan();
+            } else {
+                loginDiv.style.display = "block";
+                chatDiv.style.display = "none";
+            }
+        });
+
+        // Logins sociais: eventos diretos
+        loginGoogleButton.addEventListener("click", () => signInWithPopup(auth, googleProvider));
+        loginFacebookButton.addEventListener("click", () => signInWithPopup(auth, facebookProvider));
+        loginAppleButton.addEventListener("click", () => signInWithPopup(auth, appleProvider));
+
+        // Registro
+        registerButton.addEventListener("click", () => {
+            createUserWithEmailAndPassword(auth, email.value, password.value)
+                .catch(err => showError(err.message));
+        });
+
+        // Login com email COM VERIFICAÇÃO DE SENHA INCORRETA
+        loginEmailButton.addEventListener("click", () => {
+            errorBox.style.display = "none";
+            errorBox.textContent = "";
+
+            signInWithEmailAndPassword(auth, email.value, password.value)
+                .catch((error) => {
+                    let msg = "";
+
+                    switch (error.code) {
+                        case "auth/wrong-password":
+                            msg = "Senha incorreta. Tente novamente.";
+                            break;
+                        case "auth/user-not-found":
+                            msg = "Usuário não encontrado.";
+                            break;
+                        case "auth/invalid-email":
+                            msg = "E-mail inválido.";
+                            break;
+                        case "auth/too-many-requests":
+                            msg = "Muitas tentativas. Aguarde um momento.";
+                            break;
+                        default:
+                            msg = "Erro: " + error.message;
+                    }
+
+                    showError(msg);
+                });
+        });
+
+        function showError(msg) {
+            errorBox.textContent = msg;
+            errorBox.style.display = "block";
+        }
+
+        logoutButton.addEventListener("click", () => signOut(auth));
+
+        // 🔒 BANIMENTO
+        async function checkBan() {
+            const bannedDoc = await getDoc(doc(bannedRef, currentUser.uid));
+            if (bannedDoc.exists()) {
+                alert("Você foi banido.");
+                signOut(auth);
+            }
+        }
+
+        banButton.addEventListener("click", async () => {
+            if (!isModerator) return alert("Você não é moderador.");
+            const uid = prompt("UID para banir:");
+            if (!uid) return;
+            await setDoc(doc(bannedRef, uid), { banned: true });
+            alert("Usuário banido.");
+        });
+
+        // 💬 MENSAGENS
+        function loadMessages() {
+            const q = query(messagesRef, orderBy("timestamp"));
+            onSnapshot(q, (snapshot) => {
+                messagesDiv.innerHTML = "";
+                snapshot.forEach(msg => {
+                    const data = msg.data();
+                    const div = document.createElement("div");
+                    div.classList.add("message");
+                    div.innerHTML = `<strong>${data.username}:</strong> ${data.message}`;
+                    messagesDiv.appendChild(div);
+                });
+                messagesDiv.scrollTop = messagesDiv.scrollHeight;
+            });
+        }
+
+        sendButton.addEventListener("click", async () => {
+            if (!messageInput.value.trim()) return;
+
+            await addDoc(messagesRef, {
+                username: currentUser.email,
+                message: messageInput.value,
+                timestamp: new Date(),
+                uid: currentUser.uid
+            });
+
+            messageInput.value = "";
+        });
+
+    </script>
+</body>
+</html>
